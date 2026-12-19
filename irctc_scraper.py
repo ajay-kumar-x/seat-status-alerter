@@ -2,6 +2,8 @@ from playwright.async_api import async_playwright
 import httpx
 import time
 import uuid
+import os
+import subprocess
 
 IRCTC_URL = "https://www.irctc.co.in/eticketing/protected/mapps1/allLapAvlEnq"
 COOKIE_TTL = 25 * 60  # seconds
@@ -11,10 +13,24 @@ _browser = None
 _context = None
 _cookies: dict = {}
 _cookies_fetched_at: float = 0
+_xvfb_proc = None
+
+
+def _start_xvfb():
+    global _xvfb_proc
+    if not os.environ.get("DISPLAY"):
+        _xvfb_proc = subprocess.Popen(
+            ["Xvfb", ":99", "-screen", "0", "1280x800x24", "-ac"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL
+        )
+        os.environ["DISPLAY"] = ":99"
+        time.sleep(2)  # give Xvfb time to start
 
 
 async def _init_browser():
     global _playwright, _browser, _context
+    _start_xvfb()
     _playwright = await async_playwright().start()
     _browser = await _playwright.chromium.launch(
         headless=False,
@@ -26,7 +42,6 @@ async def _init_browser():
             "--disable-extensions",
             "--disable-images",
             "--blink-settings=imagesEnabled=false",
-            "--js-flags=--max-old-space-size=256"
         ]
     )
     _context = await _browser.new_context(
@@ -101,6 +116,6 @@ async def fetch_availability(train_no: str, from_stn: str, to_stn: str, journey_
             response = await client.post(IRCTC_URL, headers=headers, cookies=_cookies, json=payload, timeout=15)
 
     if not response.text.strip():
-        raise Exception("IRCTC returned empty response after cookie refresh")
+        raise Exception(f"IRCTC empty response. DISPLAY={os.environ.get('DISPLAY')} Cookies={list(_cookies.keys())}")
 
     return response.json()
