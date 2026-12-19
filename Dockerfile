@@ -11,4 +11,4 @@ COPY . .
 
 EXPOSE 8000
 
-CMD Xvfb :99 -screen 0 1280x800x24 & DISPLAY=:99 python main.py
+CMD Xvfb :99 -screen 0 1280x800x24 -ac & sleep 2 && DISPLAY=:99 python main.py

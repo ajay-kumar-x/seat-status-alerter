@@ -23,6 +23,10 @@ async def _init_browser():
             "--no-sandbox",
             "--disable-setuid-sandbox",
             "--disable-dev-shm-usage",
+            "--disable-extensions",
+            "--disable-images",
+            "--blink-settings=imagesEnabled=false",
+            "--js-flags=--max-old-space-size=256"
         ]
     )
     _context = await _browser.new_context(
