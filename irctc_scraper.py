@@ -1,5 +1,5 @@
+import asyncio
 import httpx
-import json
 import time
 import uuid
 import os
@@ -88,12 +88,22 @@ async def fetch_availability(train_no: str, from_stn: str, to_stn: str, journey_
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.post(IRCTC_URL, headers=headers, cookies=cookies, json=payload)
 
+    print(f"[IRCTC] status={response.status_code} len={len(response.text)} body={response.text[:200]}")
+
     if not response.text.strip():
+        print("[IRCTC] Empty response, refreshing cookies and retrying...")
         await _refresh_cookies()
+        await asyncio.sleep(2)
+        headers["greq"] = f"{int(time.time() * 1000)}:{uuid.uuid4()}"
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.post(IRCTC_URL, headers=headers, cookies=_cookies, json=payload)
+        print(f"[IRCTC] retry status={response.status_code} len={len(response.text)} body={response.text[:200]}")
 
     if not response.text.strip():
         raise Exception("IRCTC returned empty response. IP may be blocked.")
 
-    return response.json()
+    data = response.json()
+    trains = data.get("trainBtwnStnsList", [])
+    if not trains:
+        print(f"[IRCTC] Empty trainBtwnStnsList — possible Akamai soft-block. Full response: {response.text[:500]}")
+    return data
