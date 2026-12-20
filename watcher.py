@@ -62,8 +62,16 @@ async def _watch_loop(watch_id: str, train_no: str, from_stn: str, to_stn: str,
             raise
 
 
+def remove_all_watches_for(chat_id: str):
+    ids = [wid for wid, w in _watches.items() if w["chat_id"] == chat_id]
+    for wid in ids:
+        _watches[wid]["task"].cancel()
+        del _watches[wid]
+
+
 def add_watch(train_no: str, from_stn: str, to_stn: str, journey_date: str,
               classes: list, quota: str, chat_id: str, freq: int) -> str:
+    remove_all_watches_for(chat_id)
     watch_id = str(uuid.uuid4())[:8]
     task = asyncio.create_task(
         _watch_loop(watch_id, train_no, from_stn, to_stn, journey_date, classes, quota, chat_id, freq)

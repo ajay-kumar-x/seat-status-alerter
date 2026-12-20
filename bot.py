@@ -65,15 +65,9 @@ async def process_updates(add_watch_fn, remove_watch_fn, list_watches_fn):
             )
 
         elif text.startswith("/stop"):
-            parts = text.split()
-            if len(parts) != 2:
-                await send_message(chat_id, "❌ Usage: /stop <watch_id>")
-                continue
-            watch_id = parts[1]
-            if remove_watch_fn(watch_id):
-                await send_message(chat_id, f"🛑 Watch <b>{watch_id}</b> has been stopped. You will no longer receive updates for this watch.")
-            else:
-                await send_message(chat_id, f"❌ Watch ID <b>{watch_id}</b> not found. Use /list to see your active watches.")
+            from watcher import remove_all_watches_for
+            remove_all_watches_for(str(chat_id))
+            await send_message(chat_id, "🛑 All your watches have been stopped.")
 
         elif text.startswith("/list"):
             watches = list_watches_fn()
