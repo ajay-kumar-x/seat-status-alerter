@@ -28,11 +28,19 @@ HEADERS_BASE = {
 }
 
 
+def _is_blocked(text: str) -> bool:
+    t = text.strip().lower()
+    return t.startswith("<") and ("access denied" in t or "you don't have permission" in t)
+
+
 async def _refresh_cookies():
     global _cookies, _cookies_fetched_at
     async with httpx.AsyncClient(follow_redirects=True, timeout=30) as client:
         r = await client.get(IRCTC_HOME, headers=HEADERS_BASE)
-        _cookies = dict(r.cookies)
+    if _is_blocked(r.text):
+        print("[IRCTC] Cookie refresh blocked by Akamai (Access Denied on homepage)")
+        return
+    _cookies = dict(r.cookies)
     _cookies_fetched_at = time.time()
     print(f"Cookies refreshed: {list(_cookies.keys())}")
 
@@ -88,22 +96,29 @@ async def fetch_availability(train_no: str, from_stn: str, to_stn: str, journey_
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.post(IRCTC_URL, headers=headers, cookies=cookies, json=payload)
 
-    print(f"[IRCTC] status={response.status_code} len={len(response.text)} body={response.text[:200]}")
+    body = response.text
+    print(f"[IRCTC] status={response.status_code} len={len(body)} body={body[:200]}")
 
-    if not response.text.strip():
+    if _is_blocked(body):
+        raise Exception("Akamai hard-block (Access Denied). Wait a few minutes before retrying.")
+
+    if not body.strip():
         print("[IRCTC] Empty response, refreshing cookies and retrying...")
         await _refresh_cookies()
-        await asyncio.sleep(2)
+        await asyncio.sleep(3)
         headers["greq"] = f"{int(time.time() * 1000)}:{uuid.uuid4()}"
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.post(IRCTC_URL, headers=headers, cookies=_cookies, json=payload)
-        print(f"[IRCTC] retry status={response.status_code} len={len(response.text)} body={response.text[:200]}")
+        body = response.text
+        print(f"[IRCTC] retry status={response.status_code} len={len(body)} body={body[:200]}")
 
-    if not response.text.strip():
-        raise Exception("IRCTC returned empty response. IP may be blocked.")
+    if _is_blocked(body):
+        raise Exception("Akamai hard-block on retry (Access Denied). Wait a few minutes before retrying.")
+
+    if not body.strip():
+        raise Exception("IRCTC returned empty response after retry. IP may be blocked.")
 
     data = response.json()
-    trains = data.get("trainBtwnStnsList", [])
-    if not trains:
-        print(f"[IRCTC] Empty trainBtwnStnsList — possible Akamai soft-block. Full response: {response.text[:500]}")
+    if not data.get("trainBtwnStnsList"):
+        print(f"[IRCTC] Empty trainBtwnStnsList — soft-block or invalid query. Response: {body[:300]}")
     return data
