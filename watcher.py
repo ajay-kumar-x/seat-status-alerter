@@ -54,7 +54,19 @@ async def _watch_loop(watch_id: str, train_no: str, from_stn: str, to_stn: str,
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            await send_telegram_message(chat_id, f"⚠️ Watch {watch_id} error: {str(e)}")
+            err = str(e)
+            from irctc_scraper import _blocked_until
+            import time
+            if time.time() < _blocked_until:
+                # silently sleep until cooldown ends, then resume
+                remaining = _blocked_until - time.time()
+                print(f"[watcher] Cooldown active, sleeping {int(remaining)}s")
+                try:
+                    await asyncio.sleep(remaining)
+                except asyncio.CancelledError:
+                    raise
+                continue
+            await send_telegram_message(chat_id, f"⚠️ Watch error: {err}")
 
         try:
             await asyncio.sleep(freq * 60)

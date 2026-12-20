@@ -9,24 +9,31 @@ load_dotenv()
 
 IRCTC_URL = "https://www.irctc.co.in/eticketing/protected/mapps1/allLapAvlEnq"
 IRCTC_HOME = "https://www.irctc.co.in/eticket/booking/train-list"
-COOKIE_TTL = 25 * 60
-BLOCK_COOLDOWN = 15 * 60  # stop retrying for 15 min after a hard block
+IRCTC_TRAIN_SEARCH = "https://www.irctc.co.in/eticketing/protected/mapps1/altAvlEnq"
+COOKIE_TTL = 20 * 60
+BLOCK_COOLDOWN = 15 * 60
 
-_cookies: dict = {}
+_cookie_jar: httpx.Cookies = httpx.Cookies()
 _cookies_fetched_at: float = 0
 _blocked_until: float = 0
 
+# Android Chrome UA — matches what Termux residential IP would look like
+ANDROID_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
 HEADERS_BASE = {
-    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "accept-language": "en-US,en;q=0.9",
-    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-    "sec-ch-ua": '"Google Chrome";v="159", "Not/A)Brand";v="8"',
-    "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": '"macOS"',
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "accept-language": "en-IN,en;q=0.9,hi;q=0.8",
+    "accept-encoding": "gzip, deflate, br",
+    "user-agent": ANDROID_UA,
+    "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+    "sec-ch-ua-mobile": "?1",
+    "sec-ch-ua-platform": '"Android"',
     "sec-fetch-dest": "document",
     "sec-fetch-mode": "navigate",
     "sec-fetch-site": "none",
+    "sec-fetch-user": "?1",
     "upgrade-insecure-requests": "1",
+    "connection": "keep-alive",
 }
 
 
@@ -36,26 +43,48 @@ def _is_blocked(text: str) -> bool:
 
 
 async def _refresh_cookies() -> bool:
-    global _cookies, _cookies_fetched_at, _blocked_until
-    async with httpx.AsyncClient(follow_redirects=True, timeout=30) as client:
-        r = await client.get(IRCTC_HOME, headers=HEADERS_BASE)
-    if _is_blocked(r.text):
-        _blocked_until = time.time() + BLOCK_COOLDOWN
-        print(f"[IRCTC] Cookie refresh blocked. Cooling down for {BLOCK_COOLDOWN//60} min.")
+    global _cookie_jar, _cookies_fetched_at, _blocked_until
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True, timeout=30,
+            headers=HEADERS_BASE
+        ) as client:
+            # Step 1: hit homepage to get initial Akamai cookies
+            r1 = await client.get("https://www.irctc.co.in/nget/train-search")
+            if _is_blocked(r1.text):
+                _blocked_until = time.time() + BLOCK_COOLDOWN
+                print(f"[IRCTC] Homepage blocked. Cooling down {BLOCK_COOLDOWN//60} min.")
+                return False
+
+            await asyncio.sleep(2)
+
+            # Step 2: visit train-list page like a real user navigating
+            r2 = await client.get(IRCTC_HOME, headers={
+                **HEADERS_BASE,
+                "referer": "https://www.irctc.co.in/nget/train-search",
+                "sec-fetch-site": "same-origin",
+            })
+            if _is_blocked(r2.text):
+                _blocked_until = time.time() + BLOCK_COOLDOWN
+                print(f"[IRCTC] Train-list page blocked. Cooling down {BLOCK_COOLDOWN//60} min.")
+                return False
+
+            _cookie_jar = client.cookies
+            _cookies_fetched_at = time.time()
+            print(f"Cookies refreshed: {list(dict(_cookie_jar).keys())}")
+            return True
+    except Exception as e:
+        print(f"[IRCTC] Cookie refresh error: {e}")
         return False
-    _cookies = dict(r.cookies)
-    _cookies_fetched_at = time.time()
-    print(f"Cookies refreshed: {list(_cookies.keys())}")
-    return True
 
 
-async def get_cookies():
+async def get_cookies() -> httpx.Cookies:
     if time.time() < _blocked_until:
-        remaining = int(_blocked_until - time.time()) // 60
-        raise Exception(f"IP is cooling down after Akamai block. Try again in ~{remaining} min.")
-    if not _cookies or (time.time() - _cookies_fetched_at) > COOKIE_TTL:
+        remaining = int((_blocked_until - time.time()) / 60) + 1
+        raise Exception(f"⏳ IP cooling down after Akamai block. Auto-retry in ~{remaining} min.")
+    if not dict(_cookie_jar) or (time.time() - _cookies_fetched_at) > COOKIE_TTL:
         await _refresh_cookies()
-    return _cookies
+    return _cookie_jar
 
 
 async def fetch_availability(train_no: str, from_stn: str, to_stn: str, journey_date: str, classes: list, quota: str = "GN"):
@@ -83,48 +112,53 @@ async def fetch_availability(train_no: str, from_stn: str, to_stn: str, journey_
         "ticketType": "E"
     }
 
-    headers = {
+    API_HEADERS = {
         "accept": "application/json, text/plain, */*",
-        "accept-language": "en-US,en;q=0.9",
+        "accept-language": "en-IN,en;q=0.9,hi;q=0.8",
+        "accept-encoding": "gzip, deflate, br",
         "bmirak": "webmb",
         "content-language": "en",
         "content-type": "application/json; charset=UTF-8",
         "greq": f"{int(time.time() * 1000)}:{uuid.uuid4()}",
         "origin": "https://www.irctc.co.in",
         "referer": IRCTC_HOME,
-        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "user-agent": ANDROID_UA,
+        "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+        "sec-ch-ua-mobile": "?1",
+        "sec-ch-ua-platform": '"Android"',
         "sec-fetch-dest": "empty",
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-origin",
+        "connection": "keep-alive",
     }
 
-    cookies = await get_cookies()
+    cookie_jar = await get_cookies()
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.post(IRCTC_URL, headers=headers, cookies=cookies, json=payload)
+    async with httpx.AsyncClient(timeout=15, cookies=cookie_jar) as client:
+        response = await client.post(IRCTC_URL, headers=API_HEADERS, json=payload)
 
     body = response.text
-    print(f"[IRCTC] status={response.status_code} len={len(body)} body={body[:200]}")
+    print(f"[IRCTC] status={response.status_code} len={len(body)}")
 
     if _is_blocked(body):
         _blocked_until = time.time() + BLOCK_COOLDOWN
-        raise Exception(f"Akamai hard-block. Cooling down for {BLOCK_COOLDOWN//60} min, will auto-resume.")
+        raise Exception(f"Akamai hard-block. Cooling down {BLOCK_COOLDOWN//60} min, will auto-resume.")
 
     if not body.strip():
         print("[IRCTC] Empty response, refreshing cookies and retrying...")
         refreshed = await _refresh_cookies()
         if not refreshed:
-            raise Exception(f"IP blocked even on homepage. Cooling down for {BLOCK_COOLDOWN//60} min.")
+            raise Exception(f"⏳ IP blocked on homepage too. Cooling down {BLOCK_COOLDOWN//60} min.")
         await asyncio.sleep(3)
-        headers["greq"] = f"{int(time.time() * 1000)}:{uuid.uuid4()}"
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.post(IRCTC_URL, headers=headers, cookies=_cookies, json=payload)
+        API_HEADERS["greq"] = f"{int(time.time() * 1000)}:{uuid.uuid4()}"
+        async with httpx.AsyncClient(timeout=15, cookies=_cookie_jar) as client:
+            response = await client.post(IRCTC_URL, headers=API_HEADERS, json=payload)
         body = response.text
         print(f"[IRCTC] retry status={response.status_code} len={len(body)} body={body[:200]}")
 
     if _is_blocked(body):
         _blocked_until = time.time() + BLOCK_COOLDOWN
-        raise Exception(f"Akamai hard-block on retry. Cooling down for {BLOCK_COOLDOWN//60} min, will auto-resume.")
+        raise Exception(f"Akamai hard-block on retry. Cooling down {BLOCK_COOLDOWN//60} min, will auto-resume.")
 
     if not body.strip():
         raise Exception("Empty response after retry. IP may be blocked.")
