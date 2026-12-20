@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, validator
 from typing import List
 
 
@@ -10,15 +10,13 @@ class TrainQuery(BaseModel):
     classes: List[str] = ["SL", "3A", "2A", "1A"]
     quota: str = "GN"
 
-    @field_validator("from_station", "to_station", "quota", mode="before")
-    @classmethod
+    @validator("from_station", "to_station", "quota", pre=True)
     def uppercase_str(cls, v):
         return v.upper()
 
-    @field_validator("classes", mode="before")
-    @classmethod
+    @validator("classes", pre=True, each_item=True)
     def uppercase_classes(cls, v):
-        return [c.upper() for c in v]
+        return v.upper()
 
 
 class WatchRequest(BaseModel):
@@ -31,12 +29,10 @@ class WatchRequest(BaseModel):
     chat_id: str
     frequency_minutes: int = 30
 
-    @field_validator("from_station", "to_station", "quota", mode="before")
-    @classmethod
+    @validator("from_station", "to_station", "quota", pre=True)
     def uppercase_str(cls, v):
         return v.upper()
 
-    @field_validator("classes", mode="before")
-    @classmethod
+    @validator("classes", pre=True, each_item=True)
     def uppercase_classes(cls, v):
-        return [c.upper() for c in v]
+        return v.upper()

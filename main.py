@@ -9,8 +9,8 @@ from bot import poll_bot
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await get_cookies()  # warm up browser + fetch Akamai cookies on startup
-    asyncio.create_task(poll_bot(add_watch, remove_watch, list_watches))  # start Telegram bot polling
+    await get_cookies()  # warm up on startup
+    asyncio.create_task(poll_bot(add_watch, remove_watch, list_watches))
     yield
 
 
