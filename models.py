@@ -1,38 +1,36 @@
-from pydantic import BaseModel, validator
+from dataclasses import dataclass, field
 from typing import List
 
 
-class TrainQuery(BaseModel):
+@dataclass
+class TrainQuery:
     train_no: str
     from_station: str
     to_station: str
     journey_date: str
-    classes: List[str] = ["SL", "3A", "2A", "1A"]
+    classes: List[str] = field(default_factory=lambda: ["SL", "3A", "2A", "1A"])
     quota: str = "GN"
 
-    @validator("from_station", "to_station", "quota", pre=True)
-    def uppercase_str(cls, v):
-        return v.upper()
-
-    @validator("classes", pre=True, each_item=True)
-    def uppercase_classes(cls, v):
-        return v.upper()
+    def __post_init__(self):
+        self.from_station = self.from_station.upper()
+        self.to_station = self.to_station.upper()
+        self.quota = self.quota.upper()
+        self.classes = [c.upper() for c in self.classes]
 
 
-class WatchRequest(BaseModel):
+@dataclass
+class WatchRequest:
     train_no: str
     from_station: str
     to_station: str
     journey_date: str
-    classes: List[str] = ["SL", "3A", "2A", "1A"]
-    quota: str = "GN"
     chat_id: str
+    classes: List[str] = field(default_factory=lambda: ["SL", "3A", "2A", "1A"])
+    quota: str = "GN"
     frequency_minutes: int = 30
 
-    @validator("from_station", "to_station", "quota", pre=True)
-    def uppercase_str(cls, v):
-        return v.upper()
-
-    @validator("classes", pre=True, each_item=True)
-    def uppercase_classes(cls, v):
-        return v.upper()
+    def __post_init__(self):
+        self.from_station = self.from_station.upper()
+        self.to_station = self.to_station.upper()
+        self.quota = self.quota.upper()
+        self.classes = [c.upper() for c in self.classes]
